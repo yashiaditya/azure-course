@@ -1,0 +1,11 @@
+# Terraform: never commit these (they can contain secrets or are machine-specific)
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+tfplan
+*.tfplan
+crash.log
+
+# Windows clutter
+Thumbs.db
+desktop.ini
