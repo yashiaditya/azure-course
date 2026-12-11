@@ -4,10 +4,11 @@ environment   = "dev"
 location      = "canadacentral"
 address_space = "10.10.0.0/16"
 
-app_service_sku    = "B1"
-enable_app_gateway = false
-enable_ops_vm      = true
-vm_size            = "Standard_B2s"
+app_service_sku     = "B1"
+enable_app_gateway  = false
+enable_ops_vm       = false
+enable_app_platform = false
+vm_size             = "Standard_B2s"
 
 storage_replication_type   = "LRS"
 backup_storage_mode        = "LocallyRedundant"

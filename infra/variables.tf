@@ -34,6 +34,12 @@ variable "app_service_sku" {
   type        = string
 }
 
+variable "enable_app_platform" {
+  description = "Deploy the App Service plan, web app and Function App (needs App Service quota)."
+  type        = bool
+  default     = true
+}
+
 variable "enable_app_gateway" {
   description = "Deploy Application Gateway WAF_v2 in front of the web app."
   type        = bool
