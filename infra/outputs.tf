@@ -11,11 +11,11 @@ output "vnet_id" {
 }
 
 output "web_app_url" {
-  value = "https://${module.app_platform.web_app_default_hostname}"
+  value = var.enable_app_platform ? "https://${module.app_platform[0].web_app_default_hostname}" : null
 }
 
 output "app_gateway_public_ip" {
-  value = var.enable_app_gateway ? module.app_gateway[0].public_ip : null
+  value = var.enable_app_gateway && var.enable_app_platform ? module.app_gateway[0].public_ip : null
 }
 
 output "key_vault_uri" {
@@ -32,11 +32,11 @@ output "recovery_services_vault" {
 }
 
 output "web_app_name" {
-  value = module.app_platform.web_app_name
+  value = var.enable_app_platform ? module.app_platform[0].web_app_name : null
 }
 
 output "function_app_name" {
-  value = module.app_platform.function_app_name
+  value = var.enable_app_platform ? module.app_platform[0].function_app_name : null
 }
 
 output "app_resource_group" {

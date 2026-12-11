@@ -51,7 +51,16 @@ locals {
   }
 
   # Optional identities (staging slot) only exist when their feature is on.
-  slot_identity = var.enable_staging_slot ? { staging_slot = module.app_platform.staging_slot_principal_id } : {}
+  # Web app + Function App can be switched off (e.g. a subscription with no App Service quota).
+  app_enabled   = var.enable_app_platform
+  appgw_enabled = var.enable_app_gateway && var.enable_app_platform
+  slot_identity = local.app_enabled && var.enable_staging_slot ? { staging_slot = module.app_platform[0].staging_slot_principal_id } : {}
+  app_identities = local.app_enabled ? tomap({
+    web_app      = module.app_platform[0].web_app_principal_id
+    function_app = module.app_platform[0].function_app_principal_id
+  }) : tomap({})
+  web_hostname = local.app_enabled ? module.app_platform[0].web_app_default_hostname : null
+  health_url   = local.appgw_enabled ? "http://${module.app_gateway[0].public_ip}/healthz" : (local.app_enabled ? "https://${local.web_hostname}/healthz" : null)
 }
 
 # Globally unique names (storage, key vault, apps) need a short random suffix.
@@ -132,15 +141,13 @@ module "keyvault" {
   admin_object_ids           = var.admin_object_ids
   tags                       = local.tags
 
-  secret_reader_principal_ids = merge({
-    web_app      = module.app_platform.web_app_principal_id
-    function_app = module.app_platform.function_app_principal_id
-  }, local.slot_identity)
+  secret_reader_principal_ids = merge(local.app_identities, local.slot_identity)
 }
 
 # ---------- App Service + Functions ----------
 module "app_platform" {
   source = "./modules/app_platform"
+  count  = local.app_enabled ? 1 : 0
 
   name_prefix                    = local.name_prefix
   name_suffix                    = random_string.suffix.result
@@ -148,7 +155,7 @@ module "app_platform" {
   resource_group_name            = azurerm_resource_group.app.name
   sku_name                       = var.app_service_sku
   integration_subnet_id          = module.network.subnet_ids["app-integration"]
-  restrict_to_subnet             = var.enable_app_gateway
+  restrict_to_subnet             = local.appgw_enabled
   allowed_subnet_id              = module.network.subnet_ids["appgw"]
   app_insights_connection_string = module.monitoring.app_insights_connection_string
   key_vault_uri                  = "https://kv-${local.name_prefix}-${random_string.suffix.result}.vault.azure.net/"
@@ -167,13 +174,13 @@ module "app_platform" {
 # ---------- Application Gateway (WAF) ----------
 module "app_gateway" {
   source = "./modules/app_gateway"
-  count  = var.enable_app_gateway ? 1 : 0
+  count  = local.appgw_enabled ? 1 : 0
 
   name_prefix                = local.name_prefix
   location                   = var.location
   resource_group_name        = azurerm_resource_group.network.name
   subnet_id                  = module.network.subnet_ids["appgw"]
-  backend_fqdn               = module.app_platform.web_app_default_hostname
+  backend_fqdn               = local.web_hostname
   waf_mode                   = var.app_gateway_waf_mode
   min_capacity               = var.app_gateway_capacity.min
   max_capacity               = var.app_gateway_capacity.max
@@ -222,9 +229,11 @@ resource "azurerm_backup_protected_vm" "ops" {
 
 # ---------- Alerts ----------
 resource "azurerm_monitor_metric_alert" "web_5xx" {
+  count = local.app_enabled ? 1 : 0
+
   name                = "alert-${local.name_prefix}-web-5xx"
   resource_group_name = azurerm_resource_group.shared.name
-  scopes              = [module.app_platform.web_app_id]
+  scopes              = [module.app_platform[0].web_app_id]
   description         = "Web app is returning HTTP 5xx errors."
   severity            = 2
   frequency           = "PT5M"
@@ -271,6 +280,8 @@ resource "azurerm_monitor_metric_alert" "vm_cpu" {
 
 # ---------- Availability test (measures your SLA, e.g. 99.9%) ----------
 resource "azurerm_application_insights_standard_web_test" "web" {
+  count = local.app_enabled ? 1 : 0
+
   name                    = "webtest-${local.name_prefix}-home"
   location                = var.location
   resource_group_name     = azurerm_resource_group.shared.name
@@ -283,7 +294,7 @@ resource "azurerm_application_insights_standard_web_test" "web" {
   tags                    = local.tags
 
   request {
-    url = var.enable_app_gateway ? "http://${module.app_gateway[0].public_ip}/healthz" : "https://${module.app_platform.web_app_default_hostname}/healthz"
+    url = local.health_url
   }
 
   validation_rules {
@@ -292,15 +303,17 @@ resource "azurerm_application_insights_standard_web_test" "web" {
 }
 
 resource "azurerm_monitor_metric_alert" "availability" {
+  count = local.app_enabled ? 1 : 0
+
   name                = "alert-${local.name_prefix}-availability"
   resource_group_name = azurerm_resource_group.shared.name
-  scopes              = [azurerm_application_insights_standard_web_test.web.id, module.monitoring.app_insights_id]
+  scopes              = [azurerm_application_insights_standard_web_test.web[0].id, module.monitoring.app_insights_id]
   description         = "Web app failed availability checks from 2+ locations."
   severity            = 1
   tags                = local.tags
 
   application_insights_web_test_location_availability_criteria {
-    web_test_id           = azurerm_application_insights_standard_web_test.web.id
+    web_test_id           = azurerm_application_insights_standard_web_test.web[0].id
     component_id          = module.monitoring.app_insights_id
     failed_location_count = 2
   }
@@ -368,13 +381,13 @@ module "aks" {
 # ---------- Logic App ----------
 module "logic_app" {
   source = "./modules/logic_app"
-  count  = var.enable_logic_app ? 1 : 0
+  count  = var.enable_logic_app && local.app_enabled ? 1 : 0
 
   name_prefix         = local.name_prefix
   location            = var.location
   resource_group_name = azurerm_resource_group.app.name
   # When App Gateway is on, the web app only accepts traffic through it.
-  health_url                 = var.enable_app_gateway ? "http://${module.app_gateway[0].public_ip}/healthz" : "https://${module.app_platform.web_app_default_hostname}/healthz"
+  health_url                 = local.health_url
   log_analytics_workspace_id = module.monitoring.log_analytics_workspace_id
   tags                       = local.tags
 }
@@ -414,7 +427,7 @@ module "ai_foundry" {
   tags                       = local.tags
 
   user_principal_ids = merge(
-    { web_app = module.app_platform.web_app_principal_id },
+    local.app_enabled ? { web_app = module.app_platform[0].web_app_principal_id } : {},
     local.slot_identity,
     { for i, id in var.admin_object_ids : "admin${i}" => id },
   )
