@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "inputs": [
+    {
+      "id": "env",
+      "type": "pickString",
+      "description": "Environment",
+      "options": ["dev", "qa", "uat", "prod"],
+      "default": "dev"
+    }
+  ],
+  "tasks": [
+    {
+      "label": "terraform: fmt",
+      "type": "shell",
+      "command": "terraform fmt -recursive",
+      "options": { "cwd": "${workspaceFolder}/infra" },
+      "problemMatcher": []
+    },
+    {
+      "label": "terraform: validate (no backend)",
+      "type": "shell",
+      "command": "terraform init -backend=false -input=false && terraform validate",
+      "options": { "cwd": "${workspaceFolder}/infra" },
+      "problemMatcher": []
+    },
+    {
+      "label": "terraform: plan (pick env)",
+      "type": "shell",
+      "command": "terraform init -reconfigure -input=false -backend-config=resource_group_name=$TFSTATE_RG -backend-config=storage_account_name=$TFSTATE_SA -backend-config=container_name=tfstate -backend-config=key=${input:env}.tfstate && terraform plan -var-file=env/${input:env}.tfvars",
+      "options": { "cwd": "${workspaceFolder}/infra" },
+      "problemMatcher": []
+    }
+  ]
+}

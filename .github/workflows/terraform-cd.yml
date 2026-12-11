@@ -1,0 +1,40 @@
+name: Terraform CD
+
+# On merge to main, promote the same commit through every environment in order:
+#   dev  ->  qa  ->  uat  ->  prod
+# Add "Required reviewers" to the uat and prod GitHub environments to gate them.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  dev:
+    uses: ./.github/workflows/_terraform-apply.yml
+    with:
+      environment: dev
+
+  qa:
+    needs: dev
+    uses: ./.github/workflows/_terraform-apply.yml
+    with:
+      environment: qa
+
+  uat:
+    needs: qa
+    uses: ./.github/workflows/_terraform-apply.yml
+    with:
+      environment: uat
+
+  prod:
+    needs: uat
+    uses: ./.github/workflows/_terraform-apply.yml
+    with:
+      environment: prod

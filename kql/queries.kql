@@ -1,0 +1,117 @@
+// =====================================================================
+// KQL query pack - paste into Log Analytics (rg-<project>-<env>-shared)
+// =====================================================================
+
+// ---- 1. SLA: availability % from the App Insights availability test (last 30 days)
+availabilityResults
+| where timestamp > ago(30d)
+| summarize availability = round(100.0 * countif(success == 1) / count(), 3) by name
+// 99.9% over 30 days = at most 43.2 minutes of downtime
+
+// ---- 2. Web app errors by URL
+AppServiceHTTPLogs
+| where TimeGenerated > ago(24h) and ScStatus >= 500
+| summarize errors = count() by CsUriStem, bin(TimeGenerated, 1h)
+| order by errors desc
+
+// ---- 3. Slow requests (p95 latency) per hour
+AppServiceHTTPLogs
+| where TimeGenerated > ago(24h)
+| summarize p95_ms = percentile(TimeTaken, 95), requests = count() by bin(TimeGenerated, 1h)
+
+// ---- 4. VM heartbeat: which VMs stopped reporting in the last 10 minutes?
+Heartbeat
+| summarize last_seen = max(TimeGenerated) by Computer, OSType
+| where last_seen < ago(10m)
+
+// ---- 5. VM CPU / memory (from the Data Collection Rules)
+Perf
+| where TimeGenerated > ago(4h)
+| where CounterName in ("% Processor Time", "% Used Memory", "% Committed Bytes In Use")
+| summarize avg(CounterValue) by Computer, CounterName, bin(TimeGenerated, 15m)
+| render timechart
+
+// ---- 6. Linux auth failures (SSH brute force?)
+Syslog
+| where Facility in ("auth", "authpriv") and SyslogMessage has "Failed"
+| summarize attempts = count() by Computer, HostIP, bin(TimeGenerated, 1h)
+
+// ---- 7. Windows errors
+Event
+| where EventLevelName == "Error"
+| summarize count() by Computer, Source, EventID
+| top 20 by count_
+
+// ---- 8. Patch compliance (Azure Update Manager)
+arg("").patchassessmentresources
+| where type =~ "microsoft.compute/virtualmachines/patchassessmentresults"
+| project vm = tostring(split(id, "/")[8]), status = properties.status,
+          critical = properties.availablePatchCountByClassification.critical,
+          security = properties.availablePatchCountByClassification.security
+
+// ---- 9. Backup jobs that failed (Recovery Services Vault)
+AddonAzureBackupJobs
+| where TimeGenerated > ago(7d)
+| where JobOperation == "Backup" and JobStatus != "Completed"
+| project TimeGenerated, BackupItemUniqueId, JobStatus, JobFailureCode
+
+// ---- 10. Backup: last successful recovery point per VM (RPO check)
+AddonAzureBackupJobs
+| where JobOperation == "Backup" and JobStatus == "Completed"
+| summarize last_backup = max(TimeGenerated) by BackupItemUniqueId
+| extend hours_since = datetime_diff("hour", now(), last_backup)
+| where hours_since > 24   // RPO breach
+
+// ---- 11. App Gateway: WAF blocks
+AGWFirewallLogs
+| where TimeGenerated > ago(24h) and Action == "Blocked"
+| summarize blocks = count() by RuleId, Message, ClientIp
+| top 20 by blocks
+
+// ---- 12. App Gateway: unhealthy backend / 502s
+AGWAccessLogs
+| where TimeGenerated > ago(24h) and HttpStatus >= 500
+| summarize count() by HttpStatus, ServerRouted, bin(TimeGenerated, 15m)
+
+// ---- 13. NSG: who changed security rules? (Activity log)
+AzureActivity
+| where OperationNameValue has "networkSecurityGroups" and ActivityStatusValue == "Success"
+| project TimeGenerated, Caller, OperationNameValue, ResourceGroup, _ResourceId
+
+// ---- 14. RBAC: role assignment changes
+AzureActivity
+| where OperationNameValue has "roleAssignments"
+| project TimeGenerated, Caller, OperationNameValue, ActivityStatusValue, _ResourceId
+
+// ---- 15. AKS: node readiness (Container Insights)
+KubeNodeInventory
+| where TimeGenerated > ago(30m)
+| summarize arg_max(TimeGenerated, Status, KubeletVersion) by Computer
+| project Computer, Status, KubeletVersion   // watch versions change during an upgrade
+
+// ---- 16. AKS: pods restarting
+KubePodInventory
+| where TimeGenerated > ago(1h)
+| summarize restarts = max(PodRestartCount) by Name, Namespace, ContainerName
+| where restarts > 0
+
+// ---- 17. AKS: who ran kubectl (audit)
+AKSAuditAdmin
+| where TimeGenerated > ago(24h)
+| project TimeGenerated, User = tostring(User.username), Verb, ObjectRef
+
+// ---- 18. Key Vault: who read secrets
+AZKVAuditLogs
+| where OperationName == "SecretGet"
+| project TimeGenerated, CallerIdentity = Identity, ResultType, _ResourceId
+
+// ---- 19. Logic App runs that failed
+LogicAppWorkflowRuntime
+| where Status == "Failed"
+| project TimeGenerated, WorkflowName, ActionName, Error
+
+// ---- 20. Azure Site Recovery replication health
+AzureDiagnostics
+| where Category == "AzureSiteRecoveryReplicatedItems"
+| summarize arg_max(TimeGenerated, *) by name_s
+| project name_s, replicationHealth_s, failoverActivityStatus_s, rpoInSeconds_d

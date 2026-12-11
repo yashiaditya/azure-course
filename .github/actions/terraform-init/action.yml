@@ -1,0 +1,25 @@
+name: Terraform init (Azure backend)
+description: Installs Terraform and initialises the azurerm backend for one environment.
+
+inputs:
+  environment:
+    description: dev | qa | uat | prod
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_wrapper: false
+
+    # ARM_* and TFSTATE_* come from the calling workflow's env block.
+    - name: terraform init (${{ inputs.environment }})
+      shell: bash
+      working-directory: infra
+      run: |
+        terraform init -input=false \
+          -backend-config="resource_group_name=${TFSTATE_RG}" \
+          -backend-config="storage_account_name=${TFSTATE_SA}" \
+          -backend-config="container_name=tfstate" \
+          -backend-config="key=${{ inputs.environment }}.tfstate"
