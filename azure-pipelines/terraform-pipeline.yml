@@ -1,0 +1,58 @@
+# Azure DevOps version of the Terraform pipeline (same repo, same Terraform code).
+# Setup (LABS.md, Lab 4):
+#   1. Project settings > Service connections > Azure Resource Manager >
+#      Workload identity federation (automatic) > name it "azure-oidc".
+#   2. Give that identity Contributor + the roles bootstrap/setup-azure.sh grants,
+#      and Storage Blob Data Contributor on the state storage account.
+#   3. Pipelines > Library > variable group "terraform-state" with TFSTATE_RG and TFSTATE_SA.
+#   4. Pipelines > Environments: create dev/qa/uat/prod; add Approvals on uat/prod.
+trigger:
+  branches: { include: [main] }
+  paths: { include: [infra/*] }
+
+pr:
+  branches: { include: [main] }
+  paths: { include: [infra/*] }
+
+variables:
+  - group: terraform-state
+
+parameters:
+  - name: environments
+    type: object
+    default: [dev, qa, uat, prod]
+
+stages:
+  - stage: Validate
+    jobs:
+      - job: validate
+        pool: { vmImage: ubuntu-latest }
+        steps:
+          - template: templates/install-terraform.yml
+          - script: |
+              terraform fmt -check -recursive
+              terraform init -backend=false -input=false
+              terraform validate
+            workingDirectory: infra
+            displayName: fmt + validate
+
+  # One stage per environment, generated from the list; stages run in order
+  # (dev -> qa -> uat -> prod) because each depends on the one before it by default.
+  - ${{ each env in parameters.environments }}:
+      - stage: ${{ env }}
+        condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+        jobs:
+          - deployment: apply_${{ env }}
+            displayName: Apply ${{ env }}
+            pool: { vmImage: ubuntu-latest }
+            environment: ${{ env }}   # approvals configured on the ADO environment
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - checkout: self
+                    - template: templates/install-terraform.yml
+                    - template: templates/terraform-run.yml
+                      parameters:
+                        environment: ${{ env }}
+                        command: apply

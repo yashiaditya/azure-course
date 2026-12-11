@@ -1,11 +1,19 @@
-# Terraform: never commit these (they can contain secrets or are machine-specific)
+# Terraform
 **/.terraform/*
 *.tfstate
 *.tfstate.*
-tfplan
-*.tfplan
 crash.log
+crash.*.log
+tfplan
+plan.txt
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
 
-# Windows clutter
-Thumbs.db
-desktop.ini
+# Secrets — never commit
+*.auto.tfvars
+secret*.tfvars
+.env

@@ -1,0 +1,69 @@
+# Zero-downtime rollout: surge one new pod, never drop below desired count,
+# only send traffic once the readiness probe passes, keep 1 pod during node drains.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-api
+  labels: { app: inventory-api }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: { app: inventory-api }
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels: { app: inventory-api }
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: inventory-api }
+      containers:
+        - name: inventory-api
+          image: ${ACR_LOGIN_SERVER}/inventory-api:${IMAGE_TAG}
+          ports:
+            - containerPort: 8080
+          env:
+            - name: APP_VERSION
+              value: "${IMAGE_TAG}"
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 250m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: inventory-api
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: inventory-api }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory-api
+spec:
+  type: LoadBalancer
+  selector: { app: inventory-api }
+  ports:
+    - port: 80
+      targetPort: 8080

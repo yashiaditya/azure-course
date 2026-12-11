@@ -1,0 +1,14 @@
+{
+  "[terraform]": {
+    "editor.defaultFormatter": "hashicorp.terraform",
+    "editor.formatOnSave": true
+  },
+  "[terraform-vars]": {
+    "editor.defaultFormatter": "hashicorp.terraform",
+    "editor.formatOnSave": true
+  },
+  "terraform.experimentalFeatures.validateOnSave": true,
+  "files.associations": {
+    "*.tfvars": "terraform-vars"
+  }
+}

@@ -1,0 +1,230 @@
+name: Apps CI/CD
+
+# Builds and deploys the microservices. The speed-ups are what the resume's
+# "35-40% faster releases" bullet is about:
+#   1. Path filtering   - only services whose code changed are built and deployed
+#   2. Parallel matrix  - changed services build at the same time
+#   3. Layer caching    - Docker layers are cached in GitHub Actions cache
+#   4. Remote builds    - App Service / Functions install dependencies server-side
+# Run it manually with optimized = false to get a baseline, then compare timings
+# with scripts/pipeline-timing.sh.
+#
+# Zero-downtime releases:
+#   - AKS: rolling update (maxUnavailable 0) + readiness probes + PDB
+#   - Web App: deploy to the staging slot, smoke test, then swap
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/**", "k8s/**", ".github/workflows/apps-ci-cd.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["apps/**", "k8s/**", ".github/workflows/apps-ci-cd.yml"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy
+        type: choice
+        options: [dev, qa, uat, prod]
+        default: dev
+      optimized:
+        description: Use path filtering + caching (false = build everything, no cache, for a baseline)
+        type: boolean
+        default: true
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: apps-${{ github.ref }}-${{ inputs.environment || 'dev' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TARGET_ENV: ${{ inputs.environment || 'dev' }}
+  OPTIMIZED: ${{ github.event_name != 'workflow_dispatch' || inputs.optimized }}
+  DEPLOY: ${{ github.event_name != 'pull_request' }}
+
+jobs:
+  changes:
+    name: Detect changed services
+    runs-on: ubuntu-latest
+    outputs:
+      containers: ${{ steps.pick.outputs.containers }}
+      web: ${{ steps.pick.outputs.web }}
+      func: ${{ steps.pick.outputs.func }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            orders-api:
+              - 'apps/orders-api/**'
+              - 'k8s/orders-api.yaml'
+            inventory-api:
+              - 'apps/inventory-api/**'
+              - 'k8s/inventory-api.yaml'
+            web:
+              - 'apps/web/**'
+            notifications-func:
+              - 'apps/notifications-func/**'
+
+      - name: Choose what to build
+        id: pick
+        env:
+          CHANGES: ${{ steps.filter.outputs.changes }}
+        run: |
+          if [ "$OPTIMIZED" = "true" ]; then
+            all="${CHANGES:-[]}"
+          else
+            all='["orders-api","inventory-api","web","notifications-func"]'
+          fi
+          echo "Building: $all"
+          echo "containers=$(echo "$all" | jq -c '[.[] | select(. == "orders-api" or . == "inventory-api")]')" >> "$GITHUB_OUTPUT"
+          echo "web=$(echo "$all" | jq 'index("web") != null')" >> "$GITHUB_OUTPUT"
+          echo "func=$(echo "$all" | jq 'index("notifications-func") != null')" >> "$GITHUB_OUTPUT"
+
+  # ---------------- Containers -> ACR -> AKS ----------------
+  containers:
+    name: ${{ matrix.service }} (build + deploy to AKS)
+    needs: changes
+    if: needs.changes.outputs.containers != '[]'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'dev' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.changes.outputs.containers) }}
+    env:
+      IMAGE_TAG: ${{ github.sha }}
+      ACR_LOGIN_SERVER: ${{ vars.ACR_LOGIN_SERVER }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Azure login (OIDC)
+        if: env.DEPLOY == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: ACR login
+        if: env.DEPLOY == 'true'
+        run: az acr login --name "${{ vars.ACR_NAME }}"
+
+      - name: Build (and push on main)
+        uses: docker/build-push-action@v6
+        with:
+          context: apps/${{ matrix.service }}
+          push: ${{ env.DEPLOY == 'true' }}
+          tags: ${{ vars.ACR_LOGIN_SERVER || 'local' }}/${{ matrix.service }}:${{ github.sha }}
+          cache-from: ${{ env.OPTIMIZED == 'true' && format('type=gha,scope={0}', matrix.service) || '' }}
+          cache-to: ${{ env.OPTIMIZED == 'true' && format('type=gha,mode=max,scope={0}', matrix.service) || '' }}
+          no-cache: ${{ env.OPTIMIZED != 'true' }}
+
+      - uses: azure/use-kubelogin@v1
+        if: env.DEPLOY == 'true'
+        with:
+          kubelogin-version: latest
+
+      - name: AKS context
+        if: env.DEPLOY == 'true'
+        uses: azure/aks-set-context@v4
+        with:
+          resource-group: ${{ vars.APP_RG }}
+          cluster-name: ${{ vars.AKS_NAME }}
+          admin: "false"
+          use-kubelogin: "true"
+
+      - name: Rolling deploy
+        if: env.DEPLOY == 'true'
+        run: |
+          envsubst < k8s/${{ matrix.service }}.yaml | kubectl apply -f -
+          if ! kubectl rollout status deployment/${{ matrix.service }} --timeout=180s; then
+            echo "::error::Rollout failed - rolling back"
+            kubectl rollout undo deployment/${{ matrix.service }}
+            exit 1
+          fi
+          kubectl get pods -l app=${{ matrix.service }} -o wide
+
+  # ---------------- Web app -> staging slot -> swap ----------------
+  web:
+    name: web (slot deploy + swap)
+    needs: changes
+    if: needs.changes.outputs.web == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'dev' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Is there a staging slot?
+        id: slot
+        run: |
+          if az webapp deployment slot list -g "${{ vars.APP_RG }}" -n "${{ vars.WEBAPP_NAME }}" --query "[?name=='staging'] | length(@)" -o tsv | grep -q '^1$'; then
+            echo "name=staging" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=production" >> "$GITHUB_OUTPUT"
+            echo "::notice::No staging slot (B-tier plan?) - deploying straight to production."
+          fi
+
+      - name: Stamp version
+        run: az webapp config appsettings set -g "${{ vars.APP_RG }}" -n "${{ vars.WEBAPP_NAME }}" --slot "${{ steps.slot.outputs.name }}" --settings APP_VERSION="${GITHUB_SHA::7}" -o none
+
+      - name: Deploy
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.WEBAPP_NAME }}
+          slot-name: ${{ steps.slot.outputs.name }}
+          package: apps/web
+
+      - name: Smoke test staging
+        if: steps.slot.outputs.name == 'staging'
+        run: |
+          host=$(az webapp show -g "${{ vars.APP_RG }}" -n "${{ vars.WEBAPP_NAME }}" --slot staging --query defaultHostName -o tsv)
+          for i in $(seq 1 20); do
+            if curl -fsS "https://$host/healthz"; then echo; echo "staging healthy"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::staging slot never became healthy"; exit 1
+
+      - name: Swap staging -> production
+        if: steps.slot.outputs.name == 'staging'
+        run: |
+          az webapp deployment slot swap -g "${{ vars.APP_RG }}" -n "${{ vars.WEBAPP_NAME }}" \
+            --slot staging --target-slot production
+          echo "Swapped. To roll back, run the same swap again."
+
+  # ---------------- Function App ----------------
+  func:
+    name: notifications-func
+    needs: changes
+    if: needs.changes.outputs.func == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'dev' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ vars.FUNC_NAME }}
+          package: apps/notifications-func
+          scm-do-build-during-deployment: true
+          enable-oryx-build: true
