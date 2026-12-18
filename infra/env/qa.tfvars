@@ -16,4 +16,5 @@ key_vault_purge_protection = false
 alert_email      = "ops@example.com"
 admin_object_ids = []
 
-tags = { cost_center = "portfolio", owner = "platform-team" }
+tags                = { cost_center = "portfolio", owner = "platform-team" }
+enable_app_platform = false

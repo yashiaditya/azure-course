@@ -122,7 +122,7 @@ module "storage" {
   location            = var.location
   resource_group_name = azurerm_resource_group.app.name
   replication_type    = var.storage_replication_type
-  containers          = ["data", "reports"]
+  containers          = ["data", "reports", "archive"]
   tables              = ["orders", "auditlog"]
   file_shares         = { "shared" = 100 }
   tags                = local.tags
