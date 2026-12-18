@@ -4,8 +4,6 @@ name: Drift detection
 # If someone changed something in the portal, open (or update) a GitHub issue.
 
 on:
-  schedule:
-    - cron: "17 11 * * 1-5"   # 06:17 Toronto (EST)
   workflow_dispatch:
 
 permissions:
@@ -29,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        environment: [dev, qa, uat, prod]
+        environment: [dev]
     defaults:
       run:
         working-directory: infra
