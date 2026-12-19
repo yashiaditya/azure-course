@@ -9,7 +9,7 @@ steps:
   - task: AzureCLI@2
     displayName: terraform ${{ parameters.command }} (${{ parameters.environment }})
     inputs:
-      azureSubscription: azure-oidc
+      azureSubscription: azure-course-wif
       scriptType: bash
       scriptLocation: inlineScript
       addSpnToEnvironment: true   # exposes servicePrincipalId, tenantId, idToken
