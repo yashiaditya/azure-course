@@ -63,7 +63,12 @@ jobs:
           directory: infra
           framework: terraform
           quiet: true
-          soft_fail: true   # report only; set to false to block merges on findings
+          soft_fail: true   # report only; set to false to block merges
+          
+      - name: Checkov gate (blocking)
+        run: |
+          pip install --quiet checkov
+          checkov -d . --framework terraform --check CKV_AZURE_44,CKV_AZURE_190 --compact 
 
   plan:
     name: Plan (${{ matrix.environment }})
