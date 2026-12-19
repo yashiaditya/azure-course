@@ -63,7 +63,15 @@ jobs:
           directory: infra
           framework: terraform
           quiet: true
-          soft_fail: true   # report only; set to false to block merges on findings
+          soft_fail: true   # report only; set to false to block merges
+          
+      - name: Checkov gate (blocking)
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: infra
+          framework: terraform
+          check: CKV_AZURE_44,CKV_AZURE_190
+          soft_fail: falseon findings
 
   plan:
     name: Plan (${{ matrix.environment }})
