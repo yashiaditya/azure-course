@@ -71,7 +71,7 @@ jobs:
           directory: infra
           framework: terraform
           check: CKV_AZURE_44,CKV_AZURE_190
-          soft_fail: falseon findings
+          soft_fail: false
 
   plan:
     name: Plan (${{ matrix.environment }})
