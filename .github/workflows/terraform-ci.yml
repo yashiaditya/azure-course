@@ -66,12 +66,9 @@ jobs:
           soft_fail: true   # report only; set to false to block merges
           
       - name: Checkov gate (blocking)
-        uses: bridgecrewio/checkov-action@v12
-        with:
-          directory: infra
-          framework: terraform
-          check: CKV_AZURE_44,CKV_AZURE_190
-          soft_fail: false
+        run: |
+          pip install --quiet checkov
+          checkov -d . --framework terraform --check CKV_AZURE_44,CKV_AZURE_190 --compact 
 
   plan:
     name: Plan (${{ matrix.environment }})
