@@ -41,6 +41,7 @@ resource "azurerm_cognitive_deployment" "model" {
   name                   = var.deployment_name
   cognitive_account_id   = azurerm_cognitive_account.foundry.id
   version_upgrade_option = "NoAutoUpgrade"
+  rai_policy_name        = azurerm_cognitive_account_rai_policy.strict.name
 
   model {
     format  = var.model_format
@@ -59,4 +60,36 @@ resource "azurerm_role_assignment" "me" {
   scope                = azurerm_cognitive_account.foundry.id
   role_definition_name = "Cognitive Services User"
   principal_id         = data.azurerm_client_config.current.object_id
+}
+# ---------- Responsible AI: strict content filter ----------
+locals {
+  harm_categories = ["Hate", "Sexual", "Violence", "SelfHarm"]
+  filter_sources  = ["Prompt", "Completion"]
+}
+
+resource "azurerm_cognitive_account_rai_policy" "strict" {
+  name                 = "strict-filter"
+  cognitive_account_id = azurerm_cognitive_account.foundry.id
+  base_policy_name     = "Microsoft.DefaultV2"
+
+  # 4 categories x 2 directions = 8 filters, all at the strictest level
+  dynamic "content_filter" {
+    for_each = setproduct(local.harm_categories, local.filter_sources)
+    content {
+      name               = content_filter.value[0]
+      source             = content_filter.value[1]
+      filter_enabled     = true
+      block_enabled      = true
+      severity_threshold = "Low"
+    }
+  }
+
+  # Prompt shield: block jailbreak attempts
+  content_filter {
+    name               = "Jailbreak"
+    source             = "Prompt"
+    filter_enabled     = true
+    block_enabled      = true
+    severity_threshold = "High"
+  }
 }
