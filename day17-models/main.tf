@@ -93,3 +93,23 @@ resource "azurerm_cognitive_account_rai_policy" "strict" {
     severity_threshold = "High"
   }
 }
+# ---------- Second model for evaluation ----------
+resource "azurerm_cognitive_deployment" "k25" {
+  name                   = "kimi-k25"
+  cognitive_account_id   = azurerm_cognitive_account.foundry.id
+  version_upgrade_option = "NoAutoUpgrade"
+
+  model {
+    format  = "MoonshotAI"
+    name    = "Kimi-K2.5"
+    version = "1"
+  }
+
+  sku {
+    name     = "GlobalStandard"
+    capacity = 5
+  }
+
+  # Azure allows one deployment change at a time per resource
+  depends_on = [azurerm_cognitive_deployment.model]
+}

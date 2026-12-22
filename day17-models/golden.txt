@@ -1,0 +1,10 @@
+What is the capital of Canada?|Ottawa
+How many bits are in one byte?|8
+What is 12 multiplied by 12?|144
+Which planet is closest to the Sun?|Mercury
+What is the chemical symbol for gold?|Au
+Which company runs the Azure cloud?|Microsoft
+Which TCP port does HTTPS use by default?|443
+Which TCP port does SSH use by default?|22
+How many IP addresses are in a /24 network?|256
+Which HashiCorp tool is used for infrastructure as code?|Terraform
