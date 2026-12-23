@@ -8,5 +8,5 @@ output "endpoint" {
 }
 
 output "deployment_name" {
-  value = azurerm_cognitive_deployment.model.name
+  value = azurerm_cognitive_deployment.models["kimi-k26"].name
 }
