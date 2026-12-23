@@ -36,23 +36,36 @@ resource "azurerm_cognitive_account" "foundry" {
   }
 }
 
-# The model deployment (same as: az cognitiveservices account deployment create)
-resource "azurerm_cognitive_deployment" "model" {
-  name                   = var.deployment_name
+# The model deployments (same as: az cognitiveservices account deployment create)
+# NOTE: one deployment operation at a time per account; for_each instances cannot depend on each other. Apply with: terraform apply -parallelism=1
+resource "azurerm_cognitive_deployment" "models" {
+  for_each = var.models
+
+  name                   = each.key
   cognitive_account_id   = azurerm_cognitive_account.foundry.id
   version_upgrade_option = "NoAutoUpgrade"
-  rai_policy_name        = azurerm_cognitive_account_rai_policy.strict.name
+  rai_policy_name        = each.key == "kimi-k26" ? azurerm_cognitive_account_rai_policy.strict.name : null
 
   model {
-    format  = var.model_format
-    name    = var.model_name
-    version = var.model_version
+    format  = each.value.model_format
+    name    = each.value.model_name
+    version = each.value.model_version
   }
 
   sku {
     name     = "GlobalStandard"
-    capacity = var.capacity
+    capacity = each.value.capacity
   }
+}
+
+moved {
+  from = azurerm_cognitive_deployment.model
+  to   = azurerm_cognitive_deployment.models["kimi-k26"]
+}
+
+moved {
+  from = azurerm_cognitive_deployment.k25
+  to   = azurerm_cognitive_deployment.models["kimi-k25"]
 }
 
 # RBAC in code: let ME call the model
@@ -92,24 +105,4 @@ resource "azurerm_cognitive_account_rai_policy" "strict" {
     block_enabled      = true
     severity_threshold = "High"
   }
-}
-# ---------- Second model for evaluation ----------
-resource "azurerm_cognitive_deployment" "k25" {
-  name                   = "kimi-k25"
-  cognitive_account_id   = azurerm_cognitive_account.foundry.id
-  version_upgrade_option = "NoAutoUpgrade"
-
-  model {
-    format  = "MoonshotAI"
-    name    = "Kimi-K2.5"
-    version = "1"
-  }
-
-  sku {
-    name     = "GlobalStandard"
-    capacity = 5
-  }
-
-  # Azure allows one deployment change at a time per resource
-  depends_on = [azurerm_cognitive_deployment.model]
 }
