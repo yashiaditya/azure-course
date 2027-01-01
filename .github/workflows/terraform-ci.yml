@@ -57,22 +57,15 @@ jobs:
           tflint --init --config "$GITHUB_WORKSPACE/.tflint.hcl"
           tflint --recursive --config "$GITHUB_WORKSPACE/.tflint.hcl" --format compact
 
-      - name: Checkov security scan
-        uses: bridgecrewio/checkov-action@v12
-        with:
-          directory: infra
-          framework: terraform
-          quiet: true
-          soft_fail: true   # report only; set to false to block merges
-          
-      - name: Checkov gate (blocking)
+      - name: Checkov (full report + blocking gate)
         run: |
           pip install --quiet checkov
-          checkov -d . --framework terraform --check CKV_AZURE_44,CKV_AZURE_190 --compact 
+          checkov -d . --framework terraform --compact --quiet --soft-fail
+          checkov -d . --framework terraform --check CKV_AZURE_44,CKV_AZURE_190 --compact
 
   plan:
     name: Plan (${{ matrix.environment }})
-    needs: quality
+    
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
