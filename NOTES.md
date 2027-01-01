@@ -137,3 +137,22 @@
 - AzCopy for TB-scale and Azure-to-Azure copies; resumable. Auth with a short-lived user delegation SAS
   (signed by Entra identity) rather than account keys.
 - Secrets in Terraform outputs are marked sensitive, but state still holds them: protect state.
+## AKS (theory) answers
+
+### Q17. Explain AKS architecture.
+- Managed Kubernetes: Azure runs the control plane (free tier or paid Standard with SLA); I manage node pools.
+- System pool for kube-system, user pools for apps; ACR for images pulled via managed identity (AcrPull);
+  Azure CNI Overlay networking; cluster autoscaler for nodes, HPA for pods; Entra ID + Kubernetes RBAC for access.
+- Built with Terraform (azurerm_kubernetes_cluster), deployed by the same pipelines.
+
+### Q18. How do you upgrade AKS with zero downtime?
+- Check available versions and release notes; upgrade dev first.
+- Control plane first, then node pools one at a time.
+- Surge upgrade (max_surge e.g. 33%): new nodes added, old ones cordoned and drained, then removed.
+- Pod Disruption Budgets + at least 2 replicas per app keep services up during drains.
+- Maintenance windows + auto-upgrade channel for patches; monitor with Container Insights.
+
+### Q19. Node image upgrades vs Kubernetes upgrades?
+- Node image = OS/security patches for nodes (weekly), no Kubernetes version change.
+- Kubernetes upgrade = new minor/patch version of control plane and kubelet.
+- Both use surge and drain; both scheduled in maintenance windows; node-image channel automates the first.
