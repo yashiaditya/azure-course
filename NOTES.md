@@ -95,3 +95,45 @@
   when NSG says Allow but the connection fails, the service isn't listening.
 - Terraform gotcha: never mix inline security_rule blocks with separate azurerm_network_security_rule
   on the same NSG; they delete each other. `terraform state rm` to forget a resource that is already gone.
+  ## Week 6 interview answers (Days 28–32)
+
+### Q12. How do you make VMs highly available?
+- Spread VMs across availability zones (separate datacenters) behind a Standard Load Balancer with a health probe.
+- SLA: single VM 99.9%, availability set 99.95%, zones 99.99%.
+- Test: 2 VMs in zones 1 and 2, probe /healthz every 5s x2. Powered off one VM: zero failed requests,
+  all traffic moved to the other zone in ~10s. A restarted VM rejoins only after booting and passing the probe.
+- LB = layer 4 (any TCP/UDP); App Gateway = layer 7 (HTTP, paths, WAF). Basic LB is retired; use Standard
+  (secure by default: NSG must allow traffic).
+- Stop vs deallocate: stopped VMs still bill compute; deallocate releases hardware.
+- Scaling: check vCPU quota first (`az vm list-usage`). A scale-out failed at apply: limit 4, needed 6.
+
+### Q13. How do you patch hundreds of VMs?
+- Azure Update Manager with maintenance configurations in Terraform: weekly window, Critical + Security first,
+  reboot IfRequired; patch_mode and patch_assessment_mode = AutomaticByPlatform (assessment every 24h).
+- Dev before prod, one zone at a time behind the load balancer = no downtime.
+- A brand-new VM from the latest image was missing 15 security patches; install: 15 installed, 0 failed,
+  reboot completed; re-assess: 0.
+- Compliance across all subscriptions: one Resource Graph KQL query on patchassessmentresources.
+
+### Q14. Functions vs Logic Apps?
+- Functions: event-driven code (HTTP, timer, blob, queue triggers; bindings). Plans: Consumption/Flex
+  (scale to zero), Premium (warm, VNet), Dedicated. Every Function App needs a storage account.
+- Logic Apps: no-code workflows, triggers + actions + 1,000+ connectors; run history per step.
+- Built a Logic App health check in Terraform (recurrence -> HTTP GET). A wrong URL made runs Failed;
+  run history showed check-site Failed / NotFound. Alert on the RunsFailed metric.
+- Function App infra was blocked: "Current Limit (Y1 App Service instances): 0" -> request quota or change SKU/region.
+
+### Q15. How do you protect and control blob storage?
+- Redundancy: LRS (3 copies, 1 DC), ZRS (3 zones), GRS/GZRS (+ paired region).
+- Tiers: Hot / Cool (30d min) / Cold (90d) / Archive (180d, hours to rehydrate).
+- Versioning + soft delete (blobs and containers): overwritten v1 still downloadable by version ID;
+  deleted blob vanished from a normal listing but versions remained -> restored in a minute.
+- Control plane (Contributor) != data plane (Storage Blob/Table Data roles). Use Entra (--auth-mode login), not keys.
+
+### Q16. File shares, lifecycle rules, bulk copy?
+- Azure Files = SMB/NFS network drive for lift-and-shift; mounted on a VM over SMB 3.1.1
+  (port 445 is often blocked outside Azure).
+- Lifecycle rule in Terraform: logs/ -> Cool 30d -> Archive 90d -> delete 365d, runs daily.
+- AzCopy for TB-scale and Azure-to-Azure copies; resumable. Auth with a short-lived user delegation SAS
+  (signed by Entra identity) rather than account keys.
+- Secrets in Terraform outputs are marked sensitive, but state still holds them: protect state.
