@@ -65,7 +65,7 @@ jobs:
 
   plan:
     name: Plan (${{ matrix.environment }})
-    needs: quality
+    
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
